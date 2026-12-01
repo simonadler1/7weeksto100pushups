@@ -21,7 +21,8 @@ export default function RepInputModal({ visible, minReps, onSubmit, onCancel }: 
   }
 
   function decrement() {
-    setReps((prev) => Math.max(minReps, prev - 1));
+    // Allow going below the target so a missed set can be logged honestly
+    setReps((prev) => Math.max(0, prev - 1));
   }
 
   if (!visible) return null;
@@ -34,7 +35,7 @@ export default function RepInputModal({ visible, minReps, onSubmit, onCancel }: 
         </span>
 
         <span className="text-sm text-text-muted">
-          Minimum: {minReps}
+          Target: {minReps} or more
         </span>
 
         <div className="flex items-center gap-6 py-4">

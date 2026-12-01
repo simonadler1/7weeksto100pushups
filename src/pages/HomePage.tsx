@@ -6,11 +6,21 @@ import {
   getWeekCompletionStatus,
   getActiveWorkout,
   getWorkoutHistory,
+  getCompletedWorkout,
+  getPreviousWorkout,
+  goBackToWorkout,
+  repeatWeek,
   saveUserProgress,
   clearActiveWorkout,
   UserProgress,
+  WORKOUT_DAYS,
 } from '@/utils/storage';
-import { capitalizeDayName, DayOfWeek } from '@/utils/workout-helpers';
+import {
+  capitalizeDayName,
+  getProgramWeekCount,
+  DayOfWeek,
+} from '@/utils/workout-helpers';
+import ChoiceModal, { type ChoiceOption } from '@/components/ChoiceModal';
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -24,6 +34,8 @@ export default function HomePage() {
   const [hasActiveWorkout, setHasActiveWorkout] = useState(false);
   const [activeWorkoutDay, setActiveWorkoutDay] = useState<DayOfWeek | null>(null);
   const [totalReps, setTotalReps] = useState(0);
+  const [completedDayMenu, setCompletedDayMenu] = useState<DayOfWeek | null>(null);
+  const [showAdjustPlan, setShowAdjustPlan] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -44,7 +56,10 @@ export default function HomePage() {
 
       const active = getActiveWorkout();
       if (active) {
-        const isCompleted = completion[active.day];
+        // An in-progress workout only counts if it is still part of the
+        // current week and that day has not been completed since
+        const isCompleted =
+          active.week !== userProgress.currentWeek || completion[active.day];
         setHasActiveWorkout(!isCompleted);
         setActiveWorkoutDay(!isCompleted ? active.day : null);
         if (isCompleted) {
@@ -79,7 +94,7 @@ export default function HomePage() {
   };
 
   const handleAdvanceWeek = () => {
-    if (progress && progress.currentWeek < 10) {
+    if (progress && progress.currentWeek < getProgramWeekCount(progress.currentProgram)) {
       const newProgress: UserProgress = {
         ...progress,
         currentWeek: progress.currentWeek + 1,
@@ -97,8 +112,87 @@ export default function HomePage() {
     return null;
   };
 
-  const days: DayOfWeek[] = ['monday', 'wednesday', 'friday'];
-  const progressPercent = progress ? (progress.currentWeek / 10) * 100 : 0;
+  const days = WORKOUT_DAYS;
+  const totalWeeks = progress ? getProgramWeekCount(progress.currentProgram) : 1;
+  const progressPercent = progress ? (progress.currentWeek / totalWeeks) * 100 : 0;
+
+  // Schedule adjustments keep every logged workout; they only change what counts as done
+  const applyAdjustment = (adjust: () => void) => {
+    adjust();
+    setShowAdjustPlan(false);
+    setCompletedDayMenu(null);
+    loadData();
+  };
+
+  const getCompletedDayOptions = (day: DayOfWeek): ChoiceOption[] => {
+    if (!progress) return [];
+    const week = progress.currentWeek;
+    const isLastDone =
+      day === days[days.length - 1] || !weekCompletion[days[days.indexOf(day) + 1]];
+    return [
+      {
+        key: 'repeat-from-here',
+        label: `Repeat from ${capitalizeDayName(day)}`,
+        description: isLastDone
+          ? `Mark ${capitalizeDayName(day)} as not done so it's your next workout.`
+          : `Mark ${capitalizeDayName(day)} and the workouts after it as not done, so your plan picks up from here.`,
+        onSelect: () => applyAdjustment(() => goBackToWorkout(week, day)),
+      },
+      {
+        key: 'practice',
+        label: 'Just do it again',
+        description: 'Extra practice. Your plan stays where it is.',
+        onSelect: () => {
+          setCompletedDayMenu(null);
+          handleStartWorkout(day);
+        },
+      },
+    ];
+  };
+
+  const getAdjustPlanOptions = (): ChoiceOption[] => {
+    if (!progress) return [];
+    const week = progress.currentWeek;
+    const options: ChoiceOption[] = [];
+
+    // The workout done most recently in schedule order, i.e. the one right before the next one up
+    const nextDay = getEarliestUncompletedDay();
+    const last = nextDay
+      ? getPreviousWorkout(week, nextDay)
+      : { week, day: days[days.length - 1] };
+    if (last) {
+      options.push({
+        key: 'repeat-last',
+        label: 'Repeat last workout',
+        description: `Go back to Week ${last.week} ${capitalizeDayName(last.day)} and continue from there.`,
+        onSelect: () => applyAdjustment(() => goBackToWorkout(last.week, last.day)),
+      });
+    }
+    // Only useful when it differs from "repeat last workout"
+    if (weekCompletion.wednesday) {
+      options.push({
+        key: 'restart-week',
+        label: `Restart Week ${week}`,
+        description: 'Start this week over from Monday.',
+        onSelect: () => applyAdjustment(() => repeatWeek(week)),
+      });
+    }
+    if (week > 1) {
+      options.push({
+        key: 'previous-week',
+        label: `Go back to Week ${week - 1}`,
+        description: `Repeat all of Week ${week - 1} before returning to Week ${week}.`,
+        onSelect: () => applyAdjustment(() => repeatWeek(week - 1)),
+      });
+    }
+    return options;
+  };
+
+  const adjustPlanOptions = getAdjustPlanOptions();
+  const completedDayRecord =
+    progress && completedDayMenu
+      ? getCompletedWorkout(progress.currentWeek, completedDayMenu)
+      : null;
 
   if (!progress) {
     return (
@@ -113,6 +207,7 @@ export default function HomePage() {
       {/* Settings Button */}
       <button
         onClick={() => navigate('/settings')}
+        aria-label="Settings"
         className="absolute top-[60px] right-6 z-10 w-11 h-11 rounded-full bg-card-bg border border-card-border flex items-center justify-center active:opacity-70"
       >
         <MdSettings size={24} className="text-text-muted" />
@@ -126,7 +221,7 @@ export default function HomePage() {
               WEEK
             </span>
             <span className="text-accent text-[64px] font-light">{progress.currentWeek}</span>
-            <span className="text-text-muted text-[28px] font-light">/10</span>
+            <span className="text-text-muted text-[28px] font-light">/{totalWeeks}</span>
           </div>
           <div className="h-1 bg-card-border rounded-sm overflow-hidden">
             <div
@@ -157,7 +252,11 @@ export default function HomePage() {
               <button
                 key={day}
                 onClick={() =>
-                  isInProgress ? handleResumeWorkout() : handleStartWorkout(day)
+                  isInProgress
+                    ? handleResumeWorkout()
+                    : isCompleted
+                      ? setCompletedDayMenu(day)
+                      : handleStartWorkout(day)
                 }
                 className={`flex items-center justify-between p-[18px] rounded-[14px] border active:opacity-70 ${
                   isCompleted
@@ -197,8 +296,30 @@ export default function HomePage() {
           })}
         </div>
 
+        {/* Adjust Plan */}
+        {adjustPlanOptions.length > 0 && (
+          <button
+            onClick={() => setShowAdjustPlan(true)}
+            className="self-center py-2 px-4 active:opacity-70"
+          >
+            <span className="text-text-muted text-sm underline underline-offset-4">
+              Need to repeat a workout or week?
+            </span>
+          </button>
+        )}
+
+        {/* Program Complete Banner */}
+        {weekCompletion.allCompleted && progress.currentWeek >= totalWeeks && (
+          <div className="bg-card-bg rounded-2xl p-5 border border-accent flex flex-col items-center gap-1">
+            <span className="text-accent text-lg font-semibold">Program Complete!</span>
+            <span className="text-text-muted text-sm text-center">
+              You finished all {totalWeeks} weeks of {progress.currentProgram}.
+            </span>
+          </div>
+        )}
+
         {/* Week Complete Banner */}
-        {weekCompletion.allCompleted && progress.currentWeek < 10 && (
+        {weekCompletion.allCompleted && progress.currentWeek < totalWeeks && (
           <div className="bg-card-bg rounded-2xl p-5 border border-accent flex flex-col items-center gap-3">
             <span className="text-accent text-lg font-semibold">
               Week {progress.currentWeek} Complete!
@@ -235,6 +356,34 @@ export default function HomePage() {
           </button>
         )}
       </div>
+
+      <ChoiceModal
+        visible={completedDayMenu !== null}
+        title={
+          completedDayMenu
+            ? `Week ${progress.currentWeek} ${capitalizeDayName(completedDayMenu)}`
+            : ''
+        }
+        subtitle={
+          completedDayRecord
+            ? `Completed with ${completedDayRecord.totalReps} push-ups. Not happy with it?`
+            : undefined
+        }
+        options={completedDayMenu ? getCompletedDayOptions(completedDayMenu) : []}
+        onCancel={() => setCompletedDayMenu(null)}
+      />
+
+      <ChoiceModal
+        visible={showAdjustPlan}
+        title="Adjust your plan"
+        subtitle={
+          hasActiveWorkout
+            ? 'Go back and repeat as much as you need. Your logged push-ups are kept, but your workout in progress may be discarded.'
+            : 'Go back and repeat as much as you need. Your logged push-ups are kept.'
+        }
+        options={adjustPlanOptions}
+        onCancel={() => setShowAdjustPlan(false)}
+      />
     </div>
   );
 }

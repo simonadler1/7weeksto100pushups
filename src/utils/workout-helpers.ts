@@ -1,7 +1,7 @@
-import { WorkoutSet, CompletedSet, WorkoutHistory } from '@/utils/storage';
+import { WorkoutSet, CompletedSet, WorkoutDay } from '@/utils/storage';
 import workoutPrograms from '@/constants/workoutprograms.json';
 
-export type DayOfWeek = 'monday' | 'wednesday' | 'friday';
+export type DayOfWeek = WorkoutDay;
 
 // Load workout data for a specific day
 export function loadWorkoutForDay(
@@ -82,15 +82,6 @@ export function generateWorkoutId(): string {
   return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 }
 
-// Check if a workout is completed
-export function isWorkoutCompletedHelper(
-  week: number,
-  day: DayOfWeek,
-  history: WorkoutHistory
-): boolean {
-  return history.workouts.some(w => w.week === week && w.day === day);
-}
-
 // Get workout summary for display
 export function getWorkoutSummary(
   programName: string,
@@ -123,6 +114,11 @@ export function getAvailableWeeks(programName: string): number[] {
   const program = workoutPrograms.programs.find(p => p.name === programName);
   if (!program) return [];
   return program.weeks.map(w => w.week);
+}
+
+// Number of weeks in a program (programs differ: 7 or 10 weeks)
+export function getProgramWeekCount(programName: string): number {
+  return getAvailableWeeks(programName).length || 1;
 }
 
 // Get program name (for now just returns the first/only program)

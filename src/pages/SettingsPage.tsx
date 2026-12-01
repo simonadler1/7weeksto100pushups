@@ -1,40 +1,52 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MdWarning } from 'react-icons/md';
-import { getUserProgress, saveUserProgress, UserProgress } from '@/utils/storage';
+import {
+  getUserProgress,
+  getWeekCompletionStatus,
+  repeatWeek,
+  clearAllData,
+  UserProgress,
+} from '@/utils/storage';
+import { getProgramWeekCount } from '@/utils/workout-helpers';
+import ChoiceModal from '@/components/ChoiceModal';
 
 export default function SettingsPage() {
   const navigate = useNavigate();
   const [progress, setProgress] = useState<UserProgress | null>(null);
-  const [maxWeek, setMaxWeek] = useState(1);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [repeatWeekTarget, setRepeatWeekTarget] = useState<number | null>(null);
 
   useEffect(() => {
-    loadProgress();
+    setProgress(getUserProgress());
   }, []);
 
-  const loadProgress = () => {
-    const userProgress = getUserProgress();
-    setProgress(userProgress);
-    if (userProgress) {
-      setMaxWeek(userProgress.currentWeek);
-    }
+  const currentWeek = progress?.currentWeek ?? 1;
+
+  // Weeks can only be moved backwards here; moving forward happens by
+  // completing the week's workouts.
+  const canRepeatWeek = (week: number) => {
+    if (week < currentWeek) return true;
+    if (week > currentWeek) return false;
+    const status = getWeekCompletionStatus(week);
+    return status.monday || status.wednesday || status.friday;
   };
 
-  const handleWeekChange = (newWeek: number) => {
-    if (!progress || newWeek > maxWeek) return;
-    const updated: UserProgress = { ...progress, currentWeek: newWeek };
-    saveUserProgress(updated);
-    setProgress(updated);
+  const confirmRepeatWeek = () => {
+    if (repeatWeekTarget === null) return;
+    repeatWeek(repeatWeekTarget);
+    setRepeatWeekTarget(null);
+    setProgress(getUserProgress());
   };
 
   const confirmReset = () => {
-    localStorage.clear();
+    clearAllData();
     setShowResetModal(false);
     navigate('/onboarding/welcome', { replace: true });
   };
 
-  const weeks = Array.from({ length: 10 }, (_, i) => i + 1);
+  const totalWeeks = getProgramWeekCount(progress?.currentProgram || 'Beginner 1');
+  const weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1);
 
   return (
     <div className="min-h-dvh bg-background overflow-y-auto">
@@ -71,13 +83,14 @@ export default function SettingsPage() {
           </span>
           <div className="grid grid-cols-5 gap-2">
             {weeks.map((week) => {
-              const isDisabled = week > maxWeek;
+              const isDisabled = !canRepeatWeek(week);
               const isActive = progress?.currentWeek === week;
 
               return (
                 <button
                   key={week}
-                  onClick={() => !isDisabled && handleWeekChange(week)}
+                  onClick={() => !isDisabled && setRepeatWeekTarget(week)}
+                  aria-label={`Week ${week}`}
                   disabled={isDisabled}
                   className={`w-14 h-14 rounded-xl border flex items-center justify-center active:opacity-70 ${
                     isActive
@@ -102,6 +115,10 @@ export default function SettingsPage() {
               );
             })}
           </div>
+          <p className="text-text-dim text-xs leading-[18px]">
+            Tap your current week or an earlier one to go back and repeat it from
+            Monday. Your logged push-ups are kept.
+          </p>
         </div>
 
         {/* Data Section */}
@@ -133,6 +150,24 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+
+      <ChoiceModal
+        visible={repeatWeekTarget !== null}
+        title={
+          repeatWeekTarget === currentWeek
+            ? `Restart Week ${repeatWeekTarget}?`
+            : `Go back to Week ${repeatWeekTarget}?`
+        }
+        subtitle={`Week ${repeatWeekTarget} and everything after it will be marked as not done. Your logged push-ups are kept.`}
+        options={[
+          {
+            key: 'confirm',
+            label: `Repeat from Week ${repeatWeekTarget} Monday`,
+            onSelect: confirmRepeatWeek,
+          },
+        ]}
+        onCancel={() => setRepeatWeekTarget(null)}
+      />
 
       {/* Reset Confirmation Modal */}
       {showResetModal && (

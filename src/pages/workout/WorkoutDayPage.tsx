@@ -4,7 +4,9 @@ import WorkoutSetCard, { type SetStatus } from '@/components/workout/WorkoutSetC
 import WorkoutProgress from '@/components/workout/WorkoutProgress';
 import RestTimer from '@/components/workout/RestTimer';
 import RepInputModal from '@/components/workout/RepInputModal';
-import WorkoutCompleteModal from '@/components/workout/WorkoutCompleteModal';
+import WorkoutCompleteModal, {
+  type IncompleteChoice,
+} from '@/components/workout/WorkoutCompleteModal';
 import {
   ActiveWorkout,
   CompletedSet,
@@ -13,7 +15,10 @@ import {
   clearActiveWorkout,
   addCompletedWorkout,
   getActiveWorkout,
-  regressScheduleAfterFailure,
+  getPreviousWorkout,
+  goBackToWorkout,
+  repeatWeek,
+  WORKOUT_DAYS,
 } from '@/utils/storage';
 import {
   loadWorkoutForDay,
@@ -40,6 +45,7 @@ export default function WorkoutDayPage() {
   const [showRepInput, setShowRepInput] = useState(false);
   const [showCompletePrompt, setShowCompletePrompt] = useState(false);
   const [pendingSetReps, setPendingSetReps] = useState<number | null>(null);
+  const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
     initializeWorkout();
@@ -54,7 +60,16 @@ export default function WorkoutDayPage() {
       }
     }
 
+    if (!WORKOUT_DAYS.includes(dayOfWeek)) {
+      setNotFound(true);
+      return;
+    }
+
     const sets = loadWorkoutForDay(programName, week, dayOfWeek);
+    if (sets.length === 0) {
+      setNotFound(true);
+      return;
+    }
     const restTime = getRestBetweenSets(programName);
 
     const newWorkout: ActiveWorkout = {
@@ -119,7 +134,8 @@ export default function WorkoutDayPage() {
     }
   };
 
-  const finishWorkout = (completedWorkout: ActiveWorkout, successful: boolean) => {
+  const finishWorkout = (completedWorkout: ActiveWorkout, incomplete?: IncompleteChoice) => {
+    const successful = incomplete === undefined;
     navigator.vibrate?.(200);
 
     const duration = Math.floor((Date.now() - completedWorkout.startedAt) / 1000);
@@ -140,8 +156,15 @@ export default function WorkoutDayPage() {
     addCompletedWorkout(workoutRecord);
     clearActiveWorkout();
 
-    if (!successful) {
-      regressScheduleAfterFailure(completedWorkout.week, completedWorkout.day);
+    // Every choice moves the schedule back to some workout, which un-marks it
+    // and everything after it; they differ only in how far back that is.
+    if (incomplete === 'repeat-workout') {
+      goBackToWorkout(completedWorkout.week, completedWorkout.day);
+    } else if (incomplete === 'back-one') {
+      const previous = getPreviousWorkout(completedWorkout.week, completedWorkout.day);
+      if (previous) goBackToWorkout(previous.week, previous.day);
+    } else if (incomplete === 'repeat-week') {
+      repeatWeek(completedWorkout.week);
     }
 
     navigate('/', { replace: true });
@@ -150,13 +173,13 @@ export default function WorkoutDayPage() {
   const handleWorkoutCompleted = () => {
     if (!workout) return;
     setShowCompletePrompt(false);
-    finishWorkout(workout, true);
+    finishWorkout(workout);
   };
 
-  const handleWorkoutIncomplete = () => {
+  const handleWorkoutIncomplete = (choice: IncompleteChoice) => {
     if (!workout) return;
     setShowCompletePrompt(false);
-    finishWorkout(workout, false);
+    finishWorkout(workout, choice);
   };
 
   const handleRestComplete = () => {
@@ -175,6 +198,22 @@ export default function WorkoutDayPage() {
   const handleRepInputCancel = () => {
     setShowRepInput(false);
   };
+
+  if (notFound) {
+    return (
+      <div className="min-h-dvh bg-background flex flex-col items-center justify-center gap-6 p-6">
+        <span className="text-text-primary text-lg text-center">
+          This workout doesn&rsquo;t exist in your program.
+        </span>
+        <button
+          onClick={() => navigate('/', { replace: true })}
+          className="py-3 px-5 border border-accent rounded-lg active:opacity-70"
+        >
+          <span className="text-accent text-sm font-medium">Back to home</span>
+        </button>
+      </div>
+    );
+  }
 
   if (!workout) {
     return (
@@ -260,6 +299,8 @@ export default function WorkoutDayPage() {
 
       <WorkoutCompleteModal
         visible={showCompletePrompt}
+        week={workout.week}
+        day={workout.day}
         onCompleted={handleWorkoutCompleted}
         onIncomplete={handleWorkoutIncomplete}
       />
